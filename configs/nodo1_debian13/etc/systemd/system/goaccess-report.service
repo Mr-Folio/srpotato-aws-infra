@@ -1,0 +1,10 @@
+[Unit]
+Description=GoAccess Real-Time HTML Report for Varnish
+After=varnishncsa.service
+
+[Service]
+ExecStart=/usr/bin/goaccess /var/log/varnish/varnishncsa.log --log-format=COMBINED --real-time-html --ws-url=wss://srpotato.ddns.net:443/ws --port=7890 --addr=127.0.0.1 -o /var/www/html/goaccess.html
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

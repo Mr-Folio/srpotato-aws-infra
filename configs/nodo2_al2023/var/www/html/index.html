@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SrPotato Cloud · Alta Disponibilidad en AWS</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-node="2">
+  <canvas id="net-canvas"></canvas>
+
+  <div class="app">
+    <nav class="nav">
+      <div class="brand">sr<span>potato</span>.cloud</div>
+      <div class="nav-right">
+        <div class="nav-links">
+          <a href="#flujo">Arquitectura</a>
+          <a href="#historial">Balanceo</a>
+          <a href="/telemetria.html" style="color:var(--cyan);font-weight:700;">Telemetría</a>
+          <a href="/goaccess.html" style="color:var(--green);font-weight:700;">GoAccess</a>
+          <a href="/goaccess.html" style="color:var(--green);font-weight:700;">GoAccess</a>
+        </div>
+        <div class="node-pill"><span class="pulse"></span> Estás en el NODO 2 · Amazon Linux 2023</div>
+      </div>
+    </nav>
+
+    <section class="hero">
+      <div>
+        <span class="eyebrow">AWS Multi-Instance · HTTPS + Load Balancer</span>
+        <h1>Infraestructura <span>distribuida</span> en tiempo real.</h1>
+        <p>
+          Peticiones cifradas con Nginx y Let's Encrypt, distribuidas dinámicamente por
+          Apache <code>mod_proxy_balancer</code> entre dos instancias EC2 en distinta distribución Linux.
+        </p>
+        <div class="btn-row">
+          <button id="sim-btn" class="btn btn-primary">Simular petición</button>
+          <a href="#historial" class="btn btn-ghost">Ver historial de nodos</a>
+        </div>
+      </div>
+
+      <div class="terminal">
+        <div class="term-head">
+          <div class="dots"><i></i><i></i><i></i></div>
+          <span>console@srpotato.ddns.net</span>
+        </div>
+        <div id="term-out" class="term-out">
+          <div class="line cmd-echo">$ status --cluster</div>
+          <div class="line ok">● Nginx TLS (:443) ........ ONLINE</div>
+          <div class="line ok">● Apache Balancer (:8080) . ONLINE</div>
+          <div class="line ok">● Nodo 1 (Debian 13) ...... ACTIVE</div>
+          <div class="line ok">● Nodo 2 (Amazon Linux) ... ACTIVE</div>
+          <div class="line">Escribe "help" abajo para interactuar.</div>
+        </div>
+        <div class="term-input-row">
+          <span>&gt;</span>
+          <input id="term-in" type="text" placeholder="Escribe un comando (help, stack, balancer)..." autocomplete="off">
+        </div>
+      </div>
+    </section>
+
+    <section id="flujo" class="pipeline">
+      <h2 class="sec-title">Recorrido de cada petición</h2>
+      <div class="pipe-steps">
+        <div class="step active">
+          <small>01 · Cliente</small>
+          <h4>HTTPS :443</h4>
+          <p>Navegador resuelve srpotato.ddns.net vía No-IP.</p>
+        </div>
+        <div class="step">
+          <small>02 · Edge Proxy</small>
+          <h4>Nginx + Certbot</h4>
+          <p>Descifra TLS y reenvía por loopback al puerto 8080.</p>
+        </div>
+        <div class="step">
+          <small>03 · Balanceador</small>
+          <h4>Apache2</h4>
+          <p>Reparte carga Round-Robin con mod_proxy_balancer.</p>
+        </div>
+        <div class="step">
+          <small>04 · Backend</small>
+          <h4>Nodo 1 / Nodo 2</h4>
+          <p>Sirve esta respuesta desde Debian 13 o AL2023.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="bento">
+      <article class="card">
+        <h3>Terminación SSL</h3>
+        <p>Certificado gratuito automatizado con Certbot sobre Nginx sin exponer los backends.</p>
+      </article>
+      <article class="card">
+        <h3>Tolerancia a fallos</h3>
+        <p>Si una instancia EC2 cae, Apache redirige el 100 % del tráfico al nodo operativo.</p>
+      </article>
+      <article class="card">
+        <h3>Red privada VPC</h3>
+        <p>Comunicación interna entre instancias AWS (172.31.31.119 ↔ 172.31.46.234).</p>
+      </article>
+    </section>
+
+    <section id="historial" class="history-box">
+      <div class="history-head">
+        <strong>Historial de nodos en tus recargas (pulsa F5 varias veces)</strong>
+        <button id="clear-hist" class="btn btn-ghost" style="padding:0.35rem 0.75rem; font-size:0.78rem;">Limpiar</button>
+      </div>
+      <div id="lb-chips" class="chips"></div>
+    </section>
+
+    <footer>
+      <span>© 2026 SrPotato Cloud · NODO 2 (Amazon Linux 2023)</span>
+      <span>Nginx (:443) → Apache Balancer (:8080)</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

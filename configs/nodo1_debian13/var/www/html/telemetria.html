@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Telemetría en Vivo · SrPotato Cloud</title>
+  <style>
+    :root { --bg:#06080d; --card:#0f1420; --border:rgba(255,255,255,0.09); --text:#f1f5f9; --muted:#94a3b8; --cyan:#38bdf8; --amber:#f59e0b; --green:#10b981; --red:#ef4444; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:1.5rem 1.25rem; }
+    .wrap { max-width:1040px; margin:0 auto; }
+    header { display:flex; justify-content:space-between; align-items:center; margin-bottom:2rem; flex-wrap:wrap; gap:1rem; }
+    h1 { font-size:1.4rem; } h1 span { color:var(--cyan); }
+    .btn { padding:0.5rem 1rem; border-radius:8px; background:var(--card); color:var(--text); border:1px solid var(--border); text-decoration:none; font-size:0.85rem; cursor:pointer; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:1rem; margin-bottom:1.5rem; }
+    .kpi { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:1.2rem; }
+    .kpi small { color:var(--muted); text-transform:uppercase; font-size:0.72rem; letter-spacing:0.05em; }
+    .kpi .val { font-size:1.9rem; font-weight:800; margin:0.25rem 0; }
+    .kpi .sub { font-size:0.8rem; color:var(--muted); }
+    .ok { color:var(--green); } .bad { color:var(--red); }
+    .panel { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:1.35rem; margin-bottom:1.25rem; }
+    .panel h2 { font-size:1rem; margin-bottom:1rem; display:flex; justify-content:space-between; }
+    canvas { width:100%; height:220px; display:block; }
+    .bar-bg { height:24px; border-radius:999px; background:#1e293b; overflow:hidden; display:flex; margin:0.75rem 0; }
+    .bar-1 { background:var(--amber); transition:width .4s; }
+    .bar-2 { background:var(--green); transition:width .4s; }
+    .legend { display:flex; justify-content:space-between; font-size:0.85rem; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>sr<span>potato</span> · Telemetría en Vivo</h1>
+      <div style="display:flex; gap:0.6rem;">
+        <button id="toggle" class="btn">Pausar (2s)</button>
+        <a href="/" class="btn">← Volver a la web</a>
+      </div>
+    </header>
+
+    <section class="kpis">
+      <div class="kpi"><small>Nginx Edge (:443)</small><div class="val" id="k-ngx">-</div><div class="sub" id="k-ngx-sub">Conexiones activas</div></div>
+      <div class="kpi"><small>Apache Balanceador (:8080)</small><div class="val" id="k-n1">-</div><div class="sub" id="k-n1-sub">Workers ocupados</div></div>
+      <div class="kpi"><small>Nodo 2 (AL2023 :80)</small><div class="val" id="k-n2">-</div><div class="sub" id="k-n2-sub">Workers ocupados</div></div>
+      <div class="kpi"><small>Peticiones Nginx Totales</small><div class="val" id="k-tot">-</div><div class="sub">Acumulado del servidor</div></div>
+    </section>
+
+    <section class="panel">
+      <h2><span>Peticiones por intervalo (cada 2 s)</span><span style="color:var(--cyan);font-size:0.82rem;">Tiempo real</span></h2>
+      <canvas id="chart" width="960" height="220"></canvas>
+    </section>
+
+    <section class="panel">
+      <h2><span>Reparto de carga acumulado (Nodo 1 vs Nodo 2)</span></h2>
+      <div class="bar-bg"><div id="b1" class="bar-1" style="width:50%"></div><div id="b2" class="bar-2" style="width:50%"></div></div>
+      <div class="legend"><span id="l1">Nodo 1: -</span><span id="l2">Nodo 2: -</span></div>
+    </section>
+  </div>
+
+  <script>
+    let paused = false, lastReq = null;
+    const series = Array(30).fill(0);
+    const cvs = document.getElementById('chart'), ctx = cvs.getContext('2d');
+
+    document.getElementById('toggle').onclick = (e) => {
+      paused = !paused;
+      e.target.textContent = paused ? 'Reanudar' : 'Pausar (2s)';
+    };
+
+    function drawChart() {
+      const w = cvs.width, h = cvs.height, max = Math.max(5, ...series);
+      ctx.clearRect(0, 0, w, h);
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      for (let y = 20; y < h; y += 45) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke(); }
+
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.5; ctx.beginPath();
+      series.forEach((v, i) => {
+        const x = (i / (series.length - 1)) * w;
+        const y = h - 14 - (v / max) * (h - 32);
+        i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+
+    async function tick() {
+      if (paused) return;
+      try {
+        const r = await fetch('/api/telemetry');
+        const d = await r.json();
+
+        document.getElementById('k-ngx').textContent = d.nginx.up ? d.nginx.active : 'OFF';
+        document.getElementById('k-ngx-sub').innerHTML = d.nginx.up ? '<span class="ok">● Online</span> · Conexiones activas' : '<span class="bad">● Caído</span>';
+        document.getElementById('k-tot').textContent = d.nginx.requests;
+
+        document.getElementById('k-n1').textContent = d.node1.up ? `${d.node1.busy} / ${d.node1.busy + d.node1.idle}` : 'OFF';
+        document.getElementById('k-n1-sub').innerHTML = d.node1.up ? `<span class="ok">● Online</span> · ${d.node1.accesses} req` : '<span class="bad">● Caído</span>';
+
+        document.getElementById('k-n2').textContent = d.node2.up ? `${d.node2.busy} / ${d.node2.busy + d.node2.idle}` : 'OFF';
+        document.getElementById('k-n2-sub').innerHTML = d.node2.up ? `<span class="ok">● Online</span> · ${d.node2.accesses} req` : '<span class="bad">● Caído</span>';
+
+        if (lastReq !== null) {
+          series.push(Math.max(0, d.nginx.requests - lastReq));
+          series.shift();
+        }
+        lastReq = d.nginx.requests;
+        drawChart();
+
+        const tot = (d.node1.accesses + d.node2.accesses) || 1;
+        const p1 = Math.round((d.node1.accesses / tot) * 100);
+        const p2 = 100 - p1;
+        document.getElementById('b1').style.width = p1 + '%';
+        document.getElementById('b2').style.width = p2 + '%';
+        document.getElementById('l1').textContent = `Nodo 1 (Balanceador): ${d.node1.accesses} req (${p1}%)`;
+        document.getElementById('l2').textContent = `Nodo 2 (AL2023): ${d.node2.accesses} req (${p2}%)`;
+      } catch {}
+    }
+    tick();
+    setInterval(tick, 2000);
+  </script>
+</body>
+</html>
