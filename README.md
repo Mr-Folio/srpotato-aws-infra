@@ -1,5 +1,7 @@
 # SrPotato Cloud · Infraestructura Web Distribuida en AWS
 
+[![CI](https://github.com/Mr-Folio/srpotato-aws-infra/actions/workflows/ci.yml/badge.svg)](https://github.com/Mr-Folio/srpotato-aws-infra/actions/workflows/ci.yml)
+
 Despliegue completo de alta disponibilidad sobre **2 instancias EC2 en AWS** (`Debian 13` + `Amazon Linux 2023`) con **Nginx TLS (Certbot)**, **Varnish Cache**, **Apache2 Balanceador (`mod_proxy_balancer`)**, **telemetría en vivo** y **GoAccess en tiempo real por WebSocket**.
 
 ## Arquitectura
@@ -52,4 +54,20 @@ chmod +x deploy_infra.sh
   --email tu_correo@ejemplo.com \
   --n1-ip IP_PUBLICA_N1 --n1-priv IP_PRIVADA_N1 --n1-key ~/Escritorio/AWS.pem \
   --n2-ip IP_PUBLICA_N2 --n2-priv IP_PRIVADA_N2 --n2-key ~/Escritorio/Claves-apache.pem
+```
+
+## Integración Continua (CI)
+
+El workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se ejecuta automáticamente en cada `push` y `pull_request` sobre `main` (y manualmente mediante `workflow_dispatch`) con los siguientes checks:
+
+* **Bash & Repo Integrity**: sintaxis de `deploy_infra.sh` (`bash -n`), `shellcheck`, smoke tests de parámetros CLI, comprobación de archivos requeridos en `configs/` e higiene de secretos.
+* **Python Telemetry Tests**: compilación y tests unitarios (`unittest`) para `telemetry_api.py`.
+* **Validate Nodo 1 Configs**: verificación real de Nginx (`nginx -t`), Varnish (`varnishd -C`), Apache2 (`apache2ctl configtest`) y unidades `systemd`.
+* **Validate Nodo 2 Configs**: verificación real de Apache `httpd -t` dentro del contenedor oficial `amazonlinux:2023`.
+* **Validate Web Assets**: validación de sintaxis JavaScript (`node --check`), estructura HTML y CSS.
+
+Para ejecutar los tests unitarios de telemetría en local:
+
+```bash
+python3 -m unittest discover -s tests -v
 ```

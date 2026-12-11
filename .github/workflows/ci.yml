@@ -1,0 +1,266 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bash-and-repo:
+    name: Bash & Repo Integrity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check bash syntax
+        run: bash -n deploy_infra.sh
+
+      - name: Run shellcheck
+        run: shellcheck --severity=warning deploy_infra.sh
+
+      - name: Smoke test deploy_infra.sh CLI validation
+        run: |
+          set +e
+          out_missing=$(bash deploy_infra.sh 2>&1)
+          rc_missing=$?
+          out_unknown=$(bash deploy_infra.sh --opcion-invalida 2>&1)
+          rc_unknown=$?
+          set -e
+
+          echo "$out_missing"
+          echo "$out_unknown"
+
+          if [[ $rc_missing -eq 0 ]] || [[ "$out_missing" != *"Error: falta el parámetro --dom"* ]]; then
+            echo "Fallo en smoke test de parámetros obligatorios"
+            exit 1
+          fi
+
+          if [[ $rc_unknown -eq 0 ]] || [[ "$out_unknown" != *"Opción desconocida"* ]]; then
+            echo "Fallo en smoke test de opción desconocida"
+            exit 1
+          fi
+
+      - name: Verify required config and web files exist
+        run: |
+          required_files=(
+            "configs/nodo1_debian13/etc/apache2/ports.conf"
+            "configs/nodo1_debian13/etc/apache2/sites-available/balanceador.conf"
+            "configs/nodo1_debian13/etc/nginx/conf.d/telemetry.conf"
+            "configs/nodo1_debian13/etc/nginx/sites-available/default"
+            "configs/nodo1_debian13/etc/systemd/system/goaccess-report.service"
+            "configs/nodo1_debian13/etc/systemd/system/srpotato-telemetry.service"
+            "configs/nodo1_debian13/etc/varnish/default.vcl"
+            "configs/nodo1_debian13/usr/local/bin/telemetry_api.py"
+            "configs/nodo1_debian13/var/www/html/app.js"
+            "configs/nodo1_debian13/var/www/html/index.html"
+            "configs/nodo1_debian13/var/www/html/styles.css"
+            "configs/nodo1_debian13/var/www/html/telemetria.html"
+            "configs/nodo2_al2023/etc/httpd/conf/httpd.conf"
+            "configs/nodo2_al2023/etc/httpd/conf.d/telemetry.conf"
+            "configs/nodo2_al2023/var/www/html/index.html"
+          )
+          for f in "${required_files[@]}"; do
+            if [[ ! -f "$f" ]]; then
+              echo "Archivo requerido faltante: $f"
+              exit 1
+            fi
+          done
+
+      - name: Security & repository hygiene check
+        run: |
+          python3 - << 'EOF'
+          import re
+          import subprocess
+          from pathlib import Path
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          forbidden_ext = (".pem", ".key", ".p12", ".pfx", ".kdbx")
+          for path_str in tracked:
+              if path_str.lower().endswith(forbidden_ext):
+                  raise SystemExit(f"Archivo sensible rastreado en Git: {path_str}")
+
+          patterns = [
+              re.compile(r"gh[pousr]_" + r"[A-Za-z0-9]{20,}"),
+              re.compile(r"github_pat_" + r"[A-Za-z0-9_]{20,}"),
+              re.compile(r"-----BEGIN " + r"(?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
+          ]
+
+          for path_str in tracked:
+              if path_str == ".github/workflows/ci.yml":
+                  continue
+              p = Path(path_str)
+              if not p.is_file():
+                  continue
+              raw = p.read_bytes()
+              if b"\x00" in raw[:4096]:
+                  continue
+              text = raw.decode("utf-8", errors="ignore")
+              for pat in patterns:
+                  if pat.search(text):
+                      raise SystemExit(f"Posible secreto detectado en {path_str}")
+
+          print(f"Hygiene OK: {len(tracked)} archivos verificados.")
+          EOF
+
+  python-telemetry:
+    name: Python Telemetry Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python files
+        run: |
+          python3 -m py_compile \
+            configs/nodo1_debian13/usr/local/bin/telemetry_api.py \
+            tests/test_telemetry_api.py
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v
+
+  validate-nodo1:
+    name: Validate Nodo 1 Configs (Nginx, Varnish, Apache2, Systemd)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Nginx, Varnish and Apache2
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx varnish apache2
+
+      - name: Validate Nginx configuration
+        run: |
+          sudo mkdir -p /etc/letsencrypt/live/srpotato.ddns.net
+          sudo openssl req -x509 -nodes -days 1 -newkey rsa:2048 \
+            -keyout /etc/letsencrypt/live/srpotato.ddns.net/privkey.pem \
+            -out /etc/letsencrypt/live/srpotato.ddns.net/fullchain.pem \
+            -subj "/CN=srpotato.ddns.net"
+          echo "ssl_protocols TLSv1.2 TLSv1.3;" | sudo tee /etc/letsencrypt/options-ssl-nginx.conf > /dev/null
+          sudo openssl dhparam -dsaparam -out /etc/letsencrypt/ssl-dhparams.pem 2048
+
+          sudo cp configs/nodo1_debian13/etc/nginx/conf.d/telemetry.conf /etc/nginx/conf.d/telemetry.conf
+          sudo cp configs/nodo1_debian13/etc/nginx/sites-available/default /etc/nginx/sites-available/default
+          sudo ln -sf /etc/nginx/sites-available/default /etc/nginx/sites-enabled/default
+          sudo nginx -t
+
+      - name: Validate Varnish VCL configuration
+        run: varnishd -C -f "$PWD/configs/nodo1_debian13/etc/varnish/default.vcl" > /dev/null
+
+      - name: Validate Apache2 configuration
+        run: |
+          sudo a2enmod proxy proxy_http proxy_balancer lbmethod_byrequests slotmem_shm status
+          sudo cp configs/nodo1_debian13/etc/apache2/ports.conf /etc/apache2/ports.conf
+          sudo cp configs/nodo1_debian13/etc/apache2/sites-available/balanceador.conf /etc/apache2/sites-available/balanceador.conf
+          sudo a2dissite 000-default.conf || true
+          sudo a2ensite balanceador.conf
+          sudo apache2ctl configtest
+
+      - name: Validate Systemd unit files
+        run: |
+          python3 - << 'EOF'
+          import configparser
+          from pathlib import Path
+
+          units = [
+              Path("configs/nodo1_debian13/etc/systemd/system/goaccess-report.service"),
+              Path("configs/nodo1_debian13/etc/systemd/system/srpotato-telemetry.service"),
+          ]
+
+          for unit in units:
+              parser = configparser.ConfigParser(interpolation=None)
+              parser.read(unit, encoding="utf-8")
+              for section in ("Unit", "Service", "Install"):
+                  assert parser.has_section(section), f"Falta [{section}] en {unit}"
+              assert parser.get("Unit", "Description", fallback="").strip(), f"Falta Description en {unit}"
+              assert parser.get("Service", "ExecStart", fallback="").strip(), f"Falta ExecStart en {unit}"
+              assert parser.get("Service", "Restart", fallback="").strip(), f"Falta Restart en {unit}"
+              assert parser.get("Install", "WantedBy", fallback="").strip(), f"Falta WantedBy en {unit}"
+
+          assert Path("configs/nodo1_debian13/usr/local/bin/telemetry_api.py").is_file()
+          print("Unidades systemd válidas.")
+          EOF
+
+  validate-nodo2-al2023:
+    name: Validate Nodo 2 Configs (Amazon Linux 2023 httpd)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate httpd configuration in amazonlinux:2023
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" amazonlinux:2023 bash -euo pipefail -c '
+            dnf install -y -q httpd
+            cp /repo/configs/nodo2_al2023/etc/httpd/conf/httpd.conf /etc/httpd/conf/httpd.conf
+            cp /repo/configs/nodo2_al2023/etc/httpd/conf.d/telemetry.conf /etc/httpd/conf.d/telemetry.conf
+            httpd -t
+          '
+
+  validate-web:
+    name: Validate Web Assets (HTML, CSS, JS)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check app.js syntax
+        run: node --check configs/nodo1_debian13/var/www/html/app.js
+
+      - name: Validate HTML, inline scripts and CSS
+        run: |
+          python3 - << 'EOF'
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          n1_web = Path("configs/nodo1_debian13/var/www/html")
+          n2_web = Path("configs/nodo2_al2023/var/www/html")
+
+          html_files = [
+              n1_web / "index.html",
+              n1_web / "telemetria.html",
+              n2_web / "index.html",
+          ]
+
+          for html_path in html_files:
+              content = html_path.read_text(encoding="utf-8")
+              lower = content.lower()
+              assert "<!doctype html>" in lower, f"Falta <!DOCTYPE html> en {html_path}"
+              for tag in ("<html", "</html>", "<head", "</head>", "<title>", "</title>", "<body", "</body>"):
+                  assert tag in lower, f"Falta etiqueta {tag} en {html_path}"
+
+              for asset in re.findall(r'(?:href|src)=["\']([^"\']+)["\']', content):
+                  if asset.startswith(("http://", "https://", "#", "/")):
+                      continue
+                  assert (n1_web / asset).is_file(), f"Asset local faltante {asset} referenciado en {html_path}"
+
+          telem_html = (n1_web / "telemetria.html").read_text(encoding="utf-8")
+          inline_scripts = re.findall(r"<script[^>]*>(.*?)</script>", telem_html, flags=re.S | re.I)
+          assert inline_scripts, "No se encontró el script inline esperado en telemetria.html"
+          for idx, script in enumerate(inline_scripts):
+              with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as tmp:
+                  tmp.write(script)
+                  tmp.flush()
+                  subprocess.run(["node", "--check", tmp.name], check=True)
+                  print(f"Script inline #{idx + 1} de telemetria.html válido.")
+
+          css = (n1_web / "styles.css").read_text(encoding="utf-8").strip()
+          assert css, "styles.css está vacío"
+          css_no_comments = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+          assert css_no_comments.count("{") == css_no_comments.count("}"), "Llaves desbalanceadas en styles.css"
+          print("Validación web HTML/CSS/JS completada correctamente.")
+          EOF

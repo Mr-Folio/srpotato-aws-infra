@@ -48,4 +48,5 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def log_message(self, *args): pass
 
-HTTPServer(("127.0.0.1", 8091), Handler).serve_forever()
+if __name__ == "__main__":
+    HTTPServer(("127.0.0.1", 8091), Handler).serve_forever()
