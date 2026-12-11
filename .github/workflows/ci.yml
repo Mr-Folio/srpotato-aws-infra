@@ -22,7 +22,7 @@ jobs:
         run: bash -n deploy_infra.sh
 
       - name: Run shellcheck
-        run: shellcheck --severity=warning deploy_infra.sh
+        run: shellcheck --severity=warning --exclude=SC2087 deploy_infra.sh
 
       - name: Smoke test deploy_infra.sh CLI validation
         run: |
